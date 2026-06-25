@@ -1,0 +1,1235 @@
+\documentclass[11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{enumitem}
+\usepackage{float}
+\usepackage{hyperref}
+\usepackage[section]{placeins}
+\usepackage{needspace}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc,backgrounds,shapes.geometric,shapes.multipart}
+
+\definecolor{daphneBlue}{HTML}{1B4E8A}
+\definecolor{daphneCyan}{HTML}{2A9D8F}
+\definecolor{daphneGold}{HTML}{C99700}
+\definecolor{daphneRed}{HTML}{B23A48}
+\definecolor{daphneInk}{HTML}{222831}
+\definecolor{daphneGray}{HTML}{F2F4F7}
+\definecolor{daphneGreen}{HTML}{4E8F3A}
+\definecolor{daphnePurple}{HTML}{6D5A8D}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=daphneBlue,
+  urlcolor=daphneBlue,
+  citecolor=daphneBlue,
+  pdftitle={DAPHNE Hardware and Firmware Architecture},
+  pdfauthor={DAPHNE firmware architecture note}
+}
+
+\setlist[itemize]{leftmargin=1.2em,itemsep=0.25em,topsep=0.35em}
+\setlist[enumerate]{leftmargin=1.4em,itemsep=0.25em,topsep=0.35em}
+\setlength{\parskip}{0.55em}
+\setlength{\parindent}{0pt}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\rtl}[1]{\texttt{#1}}
+\newcommand{\plane}[1]{\textsf{#1}}
+\newcommand{\branch}{\code{marroyav/grouped-hermes-resource-build-candidate}}
+\newcommand{\candidate}{\code{e5e2d70}}
+
+\tikzset{
+  block/.style={
+    draw,
+    rounded corners=2pt,
+    thick,
+    align=center,
+    minimum height=9mm,
+    inner xsep=7pt,
+    inner ysep=5pt,
+    font=\footnotesize
+  },
+  hw/.style={block, draw=daphneBlue, fill=daphneBlue!8},
+  analog/.style={block, draw=daphneGold!85!black, fill=daphneGold!12},
+  pl/.style={block, draw=daphneCyan!80!black, fill=daphneCyan!10},
+  ps/.style={block, draw=daphnePurple!90!black, fill=daphnePurple!10},
+  timing/.style={block, draw=daphneGreen!70!black, fill=daphneGreen!11},
+  readout/.style={block, draw=daphneRed!85!black, fill=daphneRed!8},
+  note/.style={block, draw=daphneInk!35, fill=daphneGray, font=\footnotesize},
+  compact/.style={block, minimum height=7.5mm, inner xsep=4.5pt, inner ysep=3.2pt, font=\scriptsize},
+  canalog/.style={compact, draw=daphneGold!85!black, fill=daphneGold!12},
+  cpl/.style={compact, draw=daphneCyan!80!black, fill=daphneCyan!10},
+  cps/.style={compact, draw=daphnePurple!90!black, fill=daphnePurple!10},
+  ctiming/.style={compact, draw=daphneGreen!70!black, fill=daphneGreen!11},
+  creadout/.style={compact, draw=daphneRed!85!black, fill=daphneRed!8},
+  cnote/.style={compact, draw=daphneInk!35, fill=daphneGray},
+  tinyblock/.style={
+    draw,
+    rounded corners=1.5pt,
+    thick,
+    align=center,
+    minimum height=6.5mm,
+    inner xsep=4pt,
+    inner ysep=3pt,
+    font=\scriptsize
+  },
+  bus/.style={-{Latex[length=2mm,width=1.4mm]}, thick, draw=daphneInk, line cap=round, line join=round},
+  optbus/.style={-{Latex[length=2mm,width=1.4mm]}, thick, dashed, draw=daphneInk!60, line cap=round, line join=round},
+  clkbus/.style={-{Latex[length=2mm,width=1.4mm]}, thick, draw=daphneGreen!75!black, line cap=round, line join=round},
+  axibus/.style={-{Latex[length=2mm,width=1.4mm]}, thick, draw=daphnePurple!80!black, line cap=round, line join=round},
+  dataflow/.style={-{Latex[length=2mm,width=1.4mm]}, thick, draw=daphneBlue, line cap=round, line join=round},
+  warnflow/.style={-{Latex[length=2mm,width=1.4mm]}, thick, draw=daphneRed!85!black, line cap=round, line join=round},
+  keepflow/.style={-{Latex[length=2mm,width=1.4mm]}, thick, draw=daphneGreen!75!black, line cap=round, line join=round},
+  groupbox/.style={draw=daphneInk!25, rounded corners=3pt, fill=daphneInk!2}
+}
+
+\title{\textbf{DAPHNE Hardware and Firmware Architecture}\\
+\large Hardware layer, PL interfaces, clocks, constraints, and the grouped self-trigger study}
+\author{Architecture note generated from the local DAPHNE firmware workspace}
+\date{May 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This note explains the DAPHNE board as a set of hardware and firmware layers:
+physical inputs, AFE capture, PL board planes, clock and timing ownership,
+constraints, and the self-trigger readout path. It also explains why the
+grouped self-trigger architecture is being studied, what changes relative to
+the old per-channel packet builder path, and what remains deliberately outside
+the current build candidate.
+
+The diagrams are written directly in TikZ rather than imported as screenshots.
+That is intentional: the figures can be edited inside this \LaTeX{} document,
+and the same drawing vocabulary can later be turned into Graphviz or Mermaid
+views if we want automatically generated architecture diagrams.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section{Reading Guide}
+
+There are three different architectures that are easy to confuse.
+
+\begin{description}[leftmargin=2.7cm,style=nextline]
+  \item[Physical board] The DAPHNE hardware: AFEs, SFPs, clocks, SPI, DACs,
+  fan, LEDs, and the Kria/K26 programmable logic.
+  \item[Current firmware baseline] The deployed self-trigger path:
+  \code{40} channel-local packet builders, a \code{40 -> 2} readout mux, and
+  the fixed Hermes/Deimos transport wrapper.
+  \item[Grouped study branch] The current study branch, \branch{}, tip
+  \candidate{}, where the K26C shell routes through the grouped self-trigger
+  plane. This candidate now builds, routes, packages, and closes timing; it
+  has initial DAPHNE-15 smoke evidence with input spy capture enabled; it
+  still needs Hermes readout and backpressure validation before production
+  claims.
+\end{description}
+
+The key interpretation rule is: the new branch changes where packet assembly
+and transport grouping happen. It does not redesign the AFE analog front end,
+the timing endpoint, or the board pinout.
+
+\section{Hardware Layer}
+
+At the hardware level DAPHNE is a data acquisition board wrapped around a
+Kria/K26 PL/PS system. The important physical flows are:
+
+\begin{itemize}
+  \item analog photon-detector signals enter AFE devices;
+  \item AFE digital outputs enter the PL through source-synchronous LVDS lanes;
+  \item the PL receives timing through the timing SFP and exports data through
+  the 10 Gb Ethernet/Hermes path;
+  \item the PS configures the PL through AXI-Lite register banks and runs the
+  software control plane;
+  \item board services such as AFE SPI, DAC SPI, bias enable, mux control, fan,
+  and LEDs are PL-owned but PS-visible.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[hw, minimum width=25mm] (det) at (0.0,1.2) {Detector /\\SiPM signals};
+  \node[analog, minimum width=30mm] (afe) at (3.15,1.2) {AFE devices\\analog + ADC};
+  \node[pl, minimum width=35mm] (pl) at (6.6,1.2) {K26 PL\\board shell};
+  \node[readout, minimum width=30mm] (eth) at (10.0,1.2) {10 Gb SFP\\Hermes / DAQ};
+  \node[ps, minimum width=36mm] (ps) at (6.6,2.95) {Kria PS / Linux\\AXI masters};
+  \node[timing, minimum width=36mm] (timing) at (6.6,-0.55) {Timing SFP\\PDTS endpoint};
+  \node[analog, minimum width=30mm] (svc) at (3.15,-0.55) {AFE SPI\\DAC SPI\\bias, mux, fan};
+
+  \draw[dataflow,shorten >=3pt,shorten <=3pt] (det.east) -- (afe.west);
+  \draw[dataflow,shorten >=3pt,shorten <=3pt] (afe.east) -- (pl.west);
+  \draw[dataflow,shorten >=3pt,shorten <=3pt] (pl.east) -- (eth.west);
+  \draw[axibus,shorten >=3pt,shorten <=3pt] (ps.south) -- (pl.north);
+  \draw[clkbus,shorten >=3pt,shorten <=3pt] (timing.north) -- (pl.south);
+  \draw[optbus,shorten >=3pt,shorten <=3pt] (svc.north) -- (afe.south);
+
+  \node[note, text width=110mm] (note) at (5.0,-2.0) {
+    Firmware does not treat ``clock exists'' as enough. Data becomes meaningful
+    only after configuration, timing, and frontend alignment have been promoted
+    to trusted states.
+  };
+\end{tikzpicture}
+\caption{DAPHNE as physical signal conversion plus PL-owned acquisition and transport.}
+\end{figure}
+
+\subsection{Board-Facing Top Ports}
+
+The board-facing top in this branch is \rtl{k26c\_board\_shell.vhd}. The port
+names are the best compact description of the real interfaces.
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.23\textwidth}
+                  >{\raggedright\arraybackslash}p{0.33\textwidth}
+                  >{\raggedright\arraybackslash}p{0.34\textwidth}}
+\toprule
+\textbf{Interface family} & \textbf{Representative ports} & \textbf{Meaning} \\
+\midrule
+\endhead
+AFE data input &
+\code{afe0\_p/n} through \code{afe4\_p/n} &
+Five AFE groups enter the PL as differential frontend lanes. The firmware type
+at this boundary is \code{array\_5x9x16\_type}; the self-trigger path currently
+uses \code{5 x 8 = 40} logical channels. \\
+\addlinespace
+AFE clocking &
+\code{afe\_clk\_p/n} &
+Forwarded or board-distributed AFE clock output. This is part of the
+source-synchronous frontend timing story. \\
+\addlinespace
+AFE/DAC control &
+\code{afe0\_miso/sclk/mosi}, \code{afe12\_*}, \code{afe34\_*},
+\code{afe\_sen}, \code{trim\_*}, \code{offset\_*}, \code{dac\_*} &
+PL-owned SPI and control lines used to configure the analog chain and related
+trim/offset DACs. \\
+\addlinespace
+Timing link &
+\code{sfp\_tmg\_los}, \code{rx0\_tmg\_p/n}, \code{tx0\_tmg\_p/n} &
+Timing endpoint input/output. This owns timestamp validity and timing-derived
+clock readiness. \\
+\addlinespace
+10 Gb data link &
+\code{eth\_clk\_p/n}, \code{eth0\_rx\_p/n}, \code{eth0\_tx\_p/n},
+\code{eth0\_tx\_dis} &
+Hermes/Deimos transport side for exported self-trigger records. \\
+\addlinespace
+PS register buses &
+\code{FRONT\_END\_S\_AXI\_*}, \code{TRIRG\_S\_AXI\_*},
+\code{THRESH\_S\_AXI\_*}, \code{OUTBUFF\_S\_AXI\_*}, and others &
+AXI-Lite register banks from PS to PL. These configure frontend alignment,
+thresholds, trigger/reset controls, spy/outbuffer, timing, SPI, and board
+services. \\
+\addlinespace
+Debug / observation &
+\code{out\_buff\_*}, \code{VALID\_DEBUG}, \code{LAST\_DEBUG},
+\code{DIN\_DEBUG}, clock/status debug ports &
+Continuity ports used for observing exported words, frontend state, clocks,
+and timing/debug conditions during bring-up. \\
+\bottomrule
+\end{longtable}
+
+\section{PL Board-Shell Organization}
+
+The PL is easier to understand as board planes. Each plane owns one physical or
+logical responsibility and exposes the legacy PS-visible ports at the board
+shell.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[ps, minimum width=112mm, minimum height=8mm] (axi) at (5.4,4.1) {PS AXI-Lite register/control fabric};
+  \draw[thick, draw=daphnePurple!80!black] (0.2,3.45) -- (10.6,3.45);
+  \draw[axibus] (axi.south) -- (5.4,3.45);
+
+  \node[pl, minimum width=27mm] (frontend) at (0.5,2.55) {Frontend\\AFE capture\\alignment};
+  \node[timing, minimum width=27mm] (time) at (3.75,2.55) {Timing\\endpoint\\timestamp};
+  \node[analog, minimum width=30mm] (analog) at (7.0,2.55) {Analog/control\\AFE + DAC SPI};
+  \node[readout, minimum width=32mm] (selftrig) at (10.25,2.55) {Self-trigger\\datapath + readout};
+
+  \node[pl, minimum width=27mm] (spy) at (0.5,0.65) {Spy capture\\observation};
+  \node[note, text width=45mm] (contract) at (5.35,0.65) {Readiness contract:\\configuration + timing +\\frontend alignment};
+  \node[readout, minimum width=32mm] (hermes) at (10.25,0.65) {Hermes / 10 Gb\\transport};
+
+  \draw[axibus] (0.5,3.45) -- (frontend.north);
+  \draw[axibus] (3.75,3.45) -- (time.north);
+  \draw[axibus] (7.0,3.45) -- (analog.north);
+  \draw[axibus] (10.25,3.45) -- (selftrig.north);
+
+  \draw[optbus,shorten >=2pt,shorten <=2pt] (frontend.south) -- (spy.north);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (selftrig.south) -- (hermes.north);
+\end{tikzpicture}}
+\caption{Board shell as explicit planes. This avoids hiding all behavior under one monolithic top.}
+\end{figure}
+
+\subsection{Initial PL Logic}
+
+On power-up or reset, the PL should be understood as a sequence of promotions:
+
+\begin{enumerate}
+  \item board and PS clocks exist, but frontend samples are not yet trustworthy;
+  \item analog configuration is applied through AFE/DAC/SPI control;
+  \item timing source is selected and the endpoint/MMCM path becomes valid;
+  \item frontend IDELAY/ISERDES/bitslip alignment converges;
+  \item trigger and spy paths are enabled only after configuration, timing, and
+  alignment are trusted;
+  \item readout may then export records through Hermes.
+\end{enumerate}
+
+\section{AFE Capture Architecture}
+
+The AFE receive path is source-synchronous and therefore has two parts: static
+timing constraints and runtime alignment. Static timing tells Vivado the
+electrical and clock relationships; runtime alignment still adjusts IDELAY and
+bitslip because board-to-board phase details cannot be assumed away.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[canalog, minimum width=18mm] (afe) at (0.0,1.5) {AFE LVDS\\bit lane};
+  \node[cpl, minimum width=17mm] (ibuf) at (2.35,1.5) {IBUFDS};
+  \node[cpl, minimum width=21mm] (idelay) at (4.75,1.5) {IDELAYE3\\tap control};
+  \node[cpl, minimum width=22mm] (iserdes) at (7.65,1.5) {ISERDESE3\\serial to word};
+  \node[cpl, minimum width=22mm] (bitslip) at (10.35,1.5) {bitslip +\\training};
+  \node[cpl, minimum width=24mm] (word) at (13.1,1.5) {16-bit aligned\\frontend word};
+  \node[creadout, minimum width=22mm] (sample) at (15.9,1.5) {14-bit sample\\to trigger};
+
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (afe.east) -- (ibuf.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (ibuf.east) -- (idelay.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (idelay.east) -- (iserdes.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (iserdes.east) -- (bitslip.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (bitslip.east) -- (word.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (word.east) -- (sample.west);
+
+  \node[ctiming, minimum width=29mm] (static) at (4.75,0.05) {static timing\\clock model};
+  \node[cps, minimum width=31mm] (runtime) at (10.35,0.05) {runtime alignment\\AXI control};
+
+  \draw[clkbus,shorten >=2pt,shorten <=2pt] (static.north) -- (idelay.south);
+  \draw[axibus,shorten >=2pt,shorten <=2pt] (runtime.north) -- (bitslip.south);
+\end{tikzpicture}}
+\caption{One AFE receive lane. The same idea is repeated across AFE groups and lanes.}
+\end{figure}
+
+\subsection{What Is Preserved}
+
+The current grouped study does not rewrite the AFE capture primitive path. It
+keeps the same essential receive model:
+
+\begin{itemize}
+  \item LVDS input buffering;
+  \item programmable IDELAY;
+  \item ISERDES deserialization;
+  \item software-visible alignment and bitslip control;
+  \item a split between frontend capture and downstream trigger/readout.
+\end{itemize}
+
+This is important because the grouped study is about self-trigger data
+architecture and transport grouping, not about changing the electrical receive
+interface.
+
+\section{Clock Philosophy}
+
+The clock philosophy is not ``wire clock nets everywhere.'' It is:
+
+\begin{quote}
+Use selected and qualified clocks for acquisition, keep AXI/control clocks
+separate, and treat timing readiness as a contract before samples are consumed.
+\end{quote}
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[anchor=east,font=\scriptsize\bfseries,text=daphnePurple!85!black] at (-0.8,3.75) {control};
+  \node[anchor=east,font=\scriptsize\bfseries,text=daphneGreen!70!black] at (-0.8,2.45) {clock};
+  \node[anchor=east,font=\scriptsize\bfseries,text=daphneCyan!80!black] at (-0.8,1.15) {frontend};
+  \node[anchor=east,font=\scriptsize\bfseries,text=daphneInk!65] at (-0.8,-0.15) {ready};
+
+  \node[cps, minimum width=26mm] (axi) at (0.9,3.75) {AXI-Lite\\control clocks};
+  \node[cps, minimum width=29mm] (regs) at (4.8,3.75) {PS-visible\\control/status};
+  \node[cpl, minimum width=29mm] (cfg) at (8.7,3.75) {configured\\registers};
+  \node[ctiming, minimum width=25mm] (cfgready) at (12.6,3.75) {\code{config\_ready}};
+
+  \node[ctiming, minimum width=30mm] (src) at (0.9,2.45) {Clock inputs\\\code{sysclk100}, \code{rx0\_tmg}};
+  \node[ctiming, minimum width=29mm] (endpoint) at (4.8,2.45) {Timing endpoint\\PDTS status};
+  \node[ctiming, minimum width=29mm] (mmcm) at (8.7,2.45) {Clock select\\MMCM fanout};
+  \node[ctiming, minimum width=25mm] (timeready) at (12.6,2.45) {\code{timing\_ready}};
+
+  \node[cpl, minimum width=25mm] (capture) at (0.9,1.15) {frontend\\capture};
+  \node[cpl, minimum width=30mm] (align) at (4.8,1.15) {IDELAY/bitslip\\alignment};
+  \node[ctiming, minimum width=29mm] (alignready) at (8.7,1.15) {\code{alignment\_ready}};
+
+  \node[cnote, text width=44mm] (ready) at (4.2,-0.15) {\code{config\_ready}\\+ \code{timing\_ready}\\+ \code{alignment\_ready}};
+  \node[ctiming, minimum width=30mm] (gate) at (8.7,-0.15) {Enable sample\\consumers};
+  \node[creadout, minimum width=31mm] (consumers) at (12.6,-0.15) {trigger + readout\\consume samples};
+
+  \draw[axibus,shorten >=2pt,shorten <=2pt] (axi.east) -- (regs.west);
+  \draw[axibus,shorten >=2pt,shorten <=2pt] (regs.east) -- (cfg.west);
+  \draw[axibus,shorten >=2pt,shorten <=2pt] (cfg.east) -- (cfgready.west);
+
+  \draw[clkbus,shorten >=2pt,shorten <=2pt] (src.east) -- (endpoint.west);
+  \draw[clkbus,shorten >=2pt,shorten <=2pt] (endpoint.east) -- (mmcm.west);
+  \draw[clkbus,shorten >=2pt,shorten <=2pt] (mmcm.east) -- (timeready.west);
+
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (capture.east) -- (align.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (align.east) -- (alignready.west);
+  \draw[keepflow,shorten >=2pt,shorten <=2pt] (ready.east) -- (gate.west);
+  \draw[keepflow,shorten >=2pt,shorten <=2pt] (gate.east) -- (consumers.west);
+\end{tikzpicture}}
+\caption{Clocking and readiness view. Data-path clocks and PS AXI clocks are intentionally different concerns.}
+\end{figure}
+
+\Needspace{18\baselineskip}
+\subsection{Constraint Ownership}
+
+The active K26C board manifest names the following constraint files:
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.43\textwidth}
+                >{\raggedright\arraybackslash}p{0.47\textwidth}}
+\toprule
+\textbf{Constraint file} & \textbf{Purpose} \\
+\midrule
+\code{xilinx/daphne\_selftrigger\_pin\_map.xdc} &
+Physical pin map and board-level constraints. \\
+\code{xilinx/afe\_capture\_timing.tcl} &
+Active AFE receive clock model and frontend source-synchronous timing intent. \\
+\code{xilinx/frontend\_control\_cdc.tcl} &
+CDC treatment for AXI-originated frontend controls such as IDELAY load/reset and bitslip-related controls. \\
+\code{xilinx/timing\_endpoint\_cdc.tcl} &
+Timing endpoint CDC exceptions and endpoint-status synchronization assumptions. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The practical rule is: constraints should describe the hardware truth and CDC
+boundaries, while runtime alignment remains responsible for choosing the working
+IDELAY/bitslip state on a real board.
+
+\section{Current Self-Trigger Readout Path}
+
+The old/live readout path performs packet construction per channel. That means
+the expensive work is repeated \code{40} times before the data reaches the
+shared transport.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[cpl, minimum width=19mm] (samples) at (0.0,1.45) {40 channel\\samples};
+  \node[cpl, minimum width=22mm] (xc) at (2.7,1.45) {XC trigger\\per channel};
+  \node[cpl, minimum width=24mm] (pd) at (5.6,1.45) {peak descriptor\\per channel};
+  \node[creadout, minimum width=28mm] (builder) at (8.8,1.45) {40 x STC3\\record builder};
+  \node[creadout, minimum width=23mm] (fifo) at (12.0,1.45) {40 output\\FIFOs};
+  \node[creadout, minimum width=24mm] (mux) at (15.0,1.45) {two-lane mux\\40 -> 2};
+  \node[creadout, minimum width=20mm] (hermes) at (17.7,1.45) {Hermes\\2 sources};
+
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (samples.east) -- (xc.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (xc.east) -- (pd.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (pd.east) -- (builder.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (builder.east) -- (fifo.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (fifo.east) -- (mux.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (mux.east) -- (hermes.west);
+
+  \node[cnote, text width=38mm] at (8.8,0.05) {
+    Dominant dead-time term: builder stays busy while serializing the full record.
+  };
+  \node[cnote, text width=36mm] at (15.0,0.05) {
+    Secondary limit: two lanes scan and dump many ready sources.
+  };
+\end{tikzpicture}}
+\caption{Old/live self-trigger path. Packetization is replicated per channel.}
+\end{figure}
+
+\subsection{Why Dead Time Became a Rabbit Hole}
+
+The intuitive first guess was that transport or FIFO thresholds were the main
+problem. The studies showed a more specific problem:
+
+\begin{itemize}
+  \item the transport path matters, but it is not the first-order bottleneck;
+  \item the per-channel frame builder dominates because trigger acceptance is
+  coupled to frame serialization;
+  \item cleaning the mux helps QoR and transport pressure, but it does not by
+  itself remove the largest \code{busy\_count} term;
+  \item the architecture therefore has to separate trigger acceptance, sample
+  retention, descriptor ownership, and packet assembly.
+\end{itemize}
+
+\section{Grouped Architecture Study}
+
+The grouped study changes the readout organization while preserving the same
+physical board and same AFE capture philosophy.
+
+The reason this architecture can be better is not simply that it has a different
+Hermes source count. The important change is the timing of ownership. In the old
+path, accepting a trigger and emitting the full fixed record are tightly coupled:
+the channel-local builder stays busy while it constructs and drains the frame. In
+the grouped path, the channel first records a compact descriptor while the sample
+ring keeps the waveform. Packet assembly is delayed and shared by a grouped
+serializer. That is better for dead time if the descriptor queue and ring depth
+absorb bursts faster than the grouped serializer drains them.
+
+It is therefore a trade, not a free win. The grouped path reduces replicated
+builder/control logic and shortens the trigger-accept critical section. It adds
+shared serializers, ring-retention rules, and possible group contention.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[note, text width=27mm] (oldlabel) at (0.0,2.85) {Old per-channel builder};
+  \node[readout, minimum width=56mm] (oldbusy) at (5.0,2.85) {busy: build and drain\\the full fixed record};
+  \node[timing, minimum width=27mm] (oldready) at (10.5,2.85) {ready again};
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (oldlabel.east) -- node[above,font=\scriptsize,fill=white,inner sep=1pt]{trigger} (oldbusy.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (oldbusy.east) -- (oldready.west);
+
+  \node[note, text width=27mm] (newlabel) at (0.0,0.9) {Grouped descriptor-first};
+  \node[timing, minimum width=25mm] (desc) at (3.55,0.9) {store\\descriptor};
+  \node[analog, minimum width=42mm] (ring) at (7.1,0.9) {ring protects\\waveform};
+  \node[pl, minimum width=29mm] (release) at (11.1,0.9) {descriptor\\released};
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (newlabel.east) -- node[above,font=\scriptsize,fill=white,inner sep=1pt]{trigger} (desc.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (desc.east) -- (ring.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (ring.east) -- (release.west);
+\end{tikzpicture}}
+
+\vspace{0.75em}
+\begin{minipage}{0.86\textwidth}
+\small
+Dead-time improvement comes from moving full packet construction out of the
+channel's immediate trigger-accept path. The cost is that rings and descriptor
+queues must be deep enough for bursts and backpressure.
+\end{minipage}
+\caption{Timing intuition for why descriptor-first grouping can reduce channel dead time.}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[note, minimum width=19mm] (oldtitle) at (0.0,2.0) {Old/live};
+  \node[pl, minimum width=19mm] (oldch) at (2.35,2.0) {40 channels};
+  \node[readout, minimum width=26mm] (oldb) at (5.15,2.0) {40 builders\\40 FIFOs};
+  \node[readout, minimum width=23mm] (oldm) at (8.05,2.0) {40 -> 2 mux};
+  \node[readout, minimum width=20mm] (oldh) at (10.8,2.0) {Hermes\\2 src};
+
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (oldtitle.east) -- (oldch.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (oldch.east) -- (oldb.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (oldb.east) -- (oldm.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (oldm.east) -- (oldh.west);
+
+  \node[note, minimum width=19mm] (newtitle) at (0.0,0.55) {Grouped};
+  \node[pl, minimum width=19mm] (newch) at (2.35,0.55) {40 channels};
+  \node[pl, minimum width=28mm] (rings) at (5.15,0.55) {40 rings\\40 desc queues};
+  \node[readout, minimum width=28mm] (ser) at (8.15,0.55) {10 grouped\\serializers};
+  \node[readout, minimum width=20mm] (newh) at (10.85,0.55) {Hermes\\10 src};
+
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (newtitle.east) -- (newch.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (newch.east) -- (rings.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (rings.east) -- (ser.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (ser.east) -- (newh.west);
+\end{tikzpicture}}
+
+\vspace{0.5em}
+\begin{minipage}{0.44\textwidth}
+\small\raggedright
+\textbf{Old/live:} repeated full packet machinery gives good channel isolation
+but high logic/FIFO pressure.
+\end{minipage}\hfill
+\begin{minipage}{0.44\textwidth}
+\small\raggedright
+\textbf{Grouped:} descriptor-first acceptance keeps channel-local rings while
+sharing packet assembly across four-channel groups.
+\end{minipage}
+\caption{A graphical view of the difference: old path duplicates packet builders; grouped path keeps channel-local rings and shares packet assembly in controlled groups.}
+\end{figure}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.26\textwidth}
+                  >{\raggedright\arraybackslash}p{0.31\textwidth}
+                  >{\raggedright\arraybackslash}p{0.33\textwidth}}
+\toprule
+\textbf{Question} & \textbf{Old/live per-channel builder} & \textbf{Grouped descriptor-first candidate} \\
+\midrule
+\endhead
+What is replicated? &
+Full builder/output machinery is repeated close to every logical channel. &
+Channel rings/descriptors stay per channel, but packet assembly is shared by groups of four channels. \\
+\addlinespace
+Why dead time appears &
+The channel is effectively tied to the time needed to build and drain a fixed record. &
+The channel records a descriptor quickly; the serializer can drain later if queue and ring capacity are sufficient. \\
+\addlinespace
+Why resources may improve &
+There is little sharing before the \code{40 -> 2} mux. &
+The most expensive packet-building control should be reduced from \code{40} copies toward \code{10} grouped copies. \\
+\addlinespace
+What can get worse &
+Area and routing pressure from many builders/FIFOs; fixed mux pressure. &
+Four channels in one group can contend; Hermes backpressure now reaches the grouped serializers, but still needs board stress validation. \\
+\bottomrule
+\end{longtable}
+
+\subsection{Grouped Source Distribution}
+
+The current grouped candidate uses:
+
+\begin{itemize}
+  \item \code{5} AFEs;
+  \item \code{8} logical self-trigger channels per AFE;
+  \item \code{4} channels per grouped producer;
+  \item \code{10} grouped producers total;
+  \item one physical Hermes/10 Gb path.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}ccc@{}}
+\toprule
+\textbf{Grouped source} & \textbf{AFE} & \textbf{Logical channels} \\
+\midrule
+0 & AFE 0 & 0--3 \\
+1 & AFE 0 & 4--7 \\
+2 & AFE 1 & 8--11 \\
+3 & AFE 1 & 12--15 \\
+4 & AFE 2 & 16--19 \\
+5 & AFE 2 & 20--23 \\
+6 & AFE 3 & 24--27 \\
+7 & AFE 3 & 28--31 \\
+8 & AFE 4 & 32--35 \\
+9 & AFE 4 & 36--39 \\
+\bottomrule
+\end{tabular}
+\caption{Current \code{10 x 4} grouped-source distribution.}
+\end{table}
+
+\subsection{Descriptor and Ring Ownership}
+
+The grouped design is built around descriptor ownership rather than immediate
+packet output. This is the most important mental model.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[cpl, minimum width=18mm] (sample) at (0.0,1.45) {sample\\ring};
+  \node[cpl, minimum width=20mm] (trigger) at (2.45,1.45) {trigger\\peak desc};
+  \node[cpl, minimum width=20mm] (queue) at (4.9,1.45) {descriptor\\queue};
+  \node[creadout, minimum width=25mm] (claim) at (7.75,1.45) {serializer\\claims desc};
+  \node[creadout, minimum width=25mm] (read) at (10.75,1.45) {read waveform\\from ring};
+  \node[creadout, minimum width=21mm] (release) at (13.55,1.45) {descriptor\\released};
+
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (sample.east) -- (trigger.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (trigger.east) -- (queue.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (queue.east) -- (claim.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (claim.east) -- (read.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (read.east) -- (release.west);
+  \draw[draw=daphneRed!85!black,thick]
+    ([yshift=-7mm]sample.south) -- ([yshift=-7mm]release.south);
+  \draw[draw=daphneRed!85!black,thick] (sample.south) -- ([yshift=-7mm]sample.south);
+  \draw[draw=daphneRed!85!black,thick] (release.south) -- ([yshift=-7mm]release.south);
+  \node[below,font=\scriptsize] at ($(sample.south)!0.5!(release.south)+(0,-0.72)$)
+    {ring protection ends only after descriptor release};
+\end{tikzpicture}}
+\caption{The ring must retain samples until the serializer releases the in-flight descriptor, not merely until the descriptor is popped from the queue.}
+\end{figure}
+
+\subsection{Backpressure Status}
+
+The branch now has a real \code{readout\_ready} seam from grouped transport
+back to the grouped serializers. The grouped datapath exposes one ready bit per
+grouped source, and each serializer advances only on \code{valid \&\& ready}.
+The grouped Hermes bridge enables the imported Deimos/Hermes
+\code{READY\_AWARE\_G} mode, so the source input buffer can drop ready near
+full and prevent duplicate words while a serializer is holding a word.
+
+That means the remaining question is no longer whether the ready flag is
+threaded through the RTL. The remaining question is board behavior: under real
+Hermes/link backpressure, the grouped seam must show no word duplication, no
+silent word loss, and no packet truncation.
+
+\section{Baseline PL Resource Report}
+
+The baseline comparison used here is the last successful full implementation
+bundle available at:
+
+\begin{center}
+\code{/nfs/home/marroyav/fnal-sync/current/output-2c337b5}
+\end{center}
+
+The source is the routed utilization report generated by Vivado 2024.1 on
+April 10, 2026:
+
+\begin{center}
+\code{post\_route\_util.rpt}\\
+\code{daphne\_selftrigger\_bd\_wrapper}\\
+\code{xck26-sfvc784-2LV-c}
+\end{center}
+
+This report is the correct reference for total PL pressure, but it was generated
+without hierarchical utilization. Therefore it gives exact device totals, but it
+does not directly answer ``how many LUTs belong to spy buffers versus xcorr
+versus Hermes''.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Resource} & \textbf{Used} & \textbf{Available} & \textbf{Utilization} \\
+\midrule
+CLB LUTs & 87,228 & 117,120 & 74.48\% \\
+LUT as Logic & 74,331 & 117,120 & 63.47\% \\
+LUT as Memory & 12,897 & 57,600 & 22.39\% \\
+CLB Registers & 104,898 & 234,240 & 44.78\% \\
+CLB sites & 14,574 & 14,640 & 99.55\% \\
+CARRY8 & 4,211 & 14,640 & 28.76\% \\
+Block RAM Tile & 99 & 144 & 68.75\% \\
+RAMB36/FIFO & 94 & 144 & 65.28\% \\
+RAMB18 & 10 & 288 & 3.47\% \\
+URAM & 40 & 64 & 62.50\% \\
+DSP48E2 & 1,240 & 1,248 & 99.36\% \\
+Bonded IOB & 156 & 189 & 82.54\% \\
+MMCM & 3 & 4 & 75.00\% \\
+GTHE4 channel & 1 & 4 & 25.00\% \\
+PS8 & 1 & 1 & 100.00\% \\
+\bottomrule
+\end{tabular}
+\caption{Baseline post-route resource totals from \code{output-2c337b5/post\_route\_util.rpt}.}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\resizebox{0.95\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=0.55cm]
+  \node[anchor=east,font=\small] at (0,0) {CLB sites};
+  \draw[draw=daphneInk!30,fill=daphneGray,rounded corners=1pt] (0.25,-0.18) rectangle (10.25,0.18);
+  \draw[draw=daphneRed!80!black,fill=daphneRed!25,rounded corners=1pt] (0.25,-0.18) rectangle (10.205,0.18);
+  \node[anchor=west,font=\small] at (10.45,0) {99.55\%};
+
+  \node[anchor=east,font=\small] at (0,1) {DSP48E2};
+  \draw[draw=daphneInk!30,fill=daphneGray,rounded corners=1pt] (0.25,0.82) rectangle (10.25,1.18);
+  \draw[draw=daphneRed!80!black,fill=daphneRed!25,rounded corners=1pt] (0.25,0.82) rectangle (10.186,1.18);
+  \node[anchor=west,font=\small] at (10.45,1) {99.36\%};
+
+  \node[anchor=east,font=\small] at (0,2) {Bonded IOB};
+  \draw[draw=daphneInk!30,fill=daphneGray,rounded corners=1pt] (0.25,1.82) rectangle (10.25,2.18);
+  \draw[draw=daphneGold!85!black,fill=daphneGold!25,rounded corners=1pt] (0.25,1.82) rectangle (8.504,2.18);
+  \node[anchor=west,font=\small] at (10.45,2) {82.54\%};
+
+  \node[anchor=east,font=\small] at (0,3) {CLB LUTs};
+  \draw[draw=daphneInk!30,fill=daphneGray,rounded corners=1pt] (0.25,2.82) rectangle (10.25,3.18);
+  \draw[draw=daphneGold!85!black,fill=daphneGold!25,rounded corners=1pt] (0.25,2.82) rectangle (7.698,3.18);
+  \node[anchor=west,font=\small] at (10.45,3) {74.48\%};
+
+  \node[anchor=east,font=\small] at (0,4) {Block RAM};
+  \draw[draw=daphneInk!30,fill=daphneGray,rounded corners=1pt] (0.25,3.82) rectangle (10.25,4.18);
+  \draw[draw=daphneCyan!80!black,fill=daphneCyan!25,rounded corners=1pt] (0.25,3.82) rectangle (7.125,4.18);
+  \node[anchor=west,font=\small] at (10.45,4) {68.75\%};
+
+  \node[anchor=east,font=\small] at (0,5) {URAM};
+  \draw[draw=daphneInk!30,fill=daphneGray,rounded corners=1pt] (0.25,4.82) rectangle (10.25,5.18);
+  \draw[draw=daphneCyan!80!black,fill=daphneCyan!25,rounded corners=1pt] (0.25,4.82) rectangle (6.5,5.18);
+  \node[anchor=west,font=\small] at (10.45,5) {62.50\%};
+
+  \node[anchor=east,font=\small] at (0,6) {Registers};
+  \draw[draw=daphneInk!30,fill=daphneGray,rounded corners=1pt] (0.25,5.82) rectangle (10.25,6.18);
+  \draw[draw=daphneGreen!75!black,fill=daphneGreen!25,rounded corners=1pt] (0.25,5.82) rectangle (4.728,6.18);
+  \node[anchor=west,font=\small] at (10.45,6) {44.78\%};
+\end{tikzpicture}}
+\caption{Graphical view of baseline resource pressure. CLB site packing and DSPs are already at the edge.}
+\end{figure}
+
+\subsection{Current Grouped Candidate Build Result}
+
+The current deployed grouped resource candidate was built from a fresh
+short-path clone on the native Linux Vivado host:
+
+\begin{center}
+\code{/nfs/home/marroyav/fnal-sync/grouped-hermes-resource-build-e5e2d70-20260515}
+\end{center}
+
+The full chain completed synthesis, placement, routing, bitstream generation,
+XSA export, and device-tree overlay packaging. This point uses \code{10 x 4}
+grouped sources, legacy \code{2048}-word Hermes input buffers per source,
+UltraRAM-backed grouped rings and Hermes input buffers, and the compact
+descriptor path. Relative to the previous routed \code{79da1c9} build, this
+tip restores the legacy input spy-capture plane for frontend diagnostics while
+leaving the grouped output spy path disabled.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Resource} & \textbf{Used} & \textbf{Available} & \textbf{Utilization} \\
+\midrule
+CLB LUTs & 89,064 & 117,120 & 76.05\% \\
+LUT as Logic & 84,263 & 117,120 & 71.95\% \\
+CLB Registers & 143,335 & 234,240 & 61.19\% \\
+Block RAM Tile & 97 & 144 & 67.36\% \\
+RAMB36/FIFO & 92 & 144 & 63.89\% \\
+RAMB18 & 10 & 288 & 3.47\% \\
+URAM & 40 & 64 & 62.50\% \\
+DSP48E2 & 0 & 1,248 & 0.00\% \\
+\bottomrule
+\end{tabular}
+\caption{Post-route utilization for the deployed grouped \code{10 x 4} URAM compact, input-spy-enabled candidate at \candidate{}.}
+\end{table}
+
+Post-synthesis CLB LUT utilization was higher,
+\code{95,242 / 117,120 = 81.32\%}. After implementation and routing, Vivado
+reported \code{89,064 / 117,120 = 76.05\%}. The post-route report is the
+number to use for the deployed artifact.
+
+\begin{figure}[H]
+\centering
+\resizebox{0.95\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=0.55cm]
+  \node[anchor=east,font=\small] at (0,0) {CLB LUTs};
+  \draw[draw=daphneInk!30,fill=daphneGray,rounded corners=1pt] (0.25,-0.18) rectangle (10.25,0.18);
+  \draw[draw=daphneGold!85!black,fill=daphneGold!25,rounded corners=1pt] (0.25,-0.18) rectangle (7.855,0.18);
+  \node[anchor=west,font=\small] at (10.45,0) {76.05\%};
+
+  \node[anchor=east,font=\small] at (0,1) {URAM};
+  \draw[draw=daphneInk!30,fill=daphneGray,rounded corners=1pt] (0.25,0.82) rectangle (10.25,1.18);
+  \draw[draw=daphneCyan!80!black,fill=daphneCyan!25,rounded corners=1pt] (0.25,0.82) rectangle (6.5,1.18);
+  \node[anchor=west,font=\small] at (10.45,1) {62.50\%};
+
+  \node[anchor=east,font=\small] at (0,2) {Registers};
+  \draw[draw=daphneInk!30,fill=daphneGray,rounded corners=1pt] (0.25,1.82) rectangle (10.25,2.18);
+  \draw[draw=daphneGreen!75!black,fill=daphneGreen!25,rounded corners=1pt] (0.25,1.82) rectangle (6.369,2.18);
+  \node[anchor=west,font=\small] at (10.45,2) {61.19\%};
+
+  \node[anchor=east,font=\small] at (0,3) {Block RAM};
+  \draw[draw=daphneInk!30,fill=daphneGray,rounded corners=1pt] (0.25,2.82) rectangle (10.25,3.18);
+  \draw[draw=daphneCyan!80!black,fill=daphneCyan!25,rounded corners=1pt] (0.25,2.82) rectangle (6.986,3.18);
+  \node[anchor=west,font=\small] at (10.45,3) {67.36\%};
+
+  \node[anchor=east,font=\small] at (0,4) {RAMB36/FIFO};
+  \draw[draw=daphneInk!30,fill=daphneGray,rounded corners=1pt] (0.25,3.82) rectangle (10.25,4.18);
+  \draw[draw=daphneCyan!80!black,fill=daphneCyan!25,rounded corners=1pt] (0.25,3.82) rectangle (6.639,4.18);
+  \node[anchor=west,font=\small] at (10.45,4) {63.89\%};
+
+  \node[anchor=east,font=\small] at (0,5) {RAMB18};
+  \draw[draw=daphneInk!30,fill=daphneGray,rounded corners=1pt] (0.25,4.82) rectangle (10.25,5.18);
+  \draw[draw=daphneGreen!75!black,fill=daphneGreen!25,rounded corners=1pt] (0.25,4.82) rectangle (0.597,5.18);
+  \node[anchor=west,font=\small] at (10.45,5) {3.47\%};
+
+  \node[anchor=east,font=\small] at (0,6) {DSP48E2};
+  \draw[draw=daphneInk!30,fill=daphneGray,rounded corners=1pt] (0.25,5.82) rectangle (10.25,6.18);
+  \draw[draw=daphneGreen!75!black,fill=daphneGreen!25,rounded corners=1pt] (0.25,5.82) rectangle (0.25,6.18);
+  \node[anchor=west,font=\small] at (10.45,6) {0.00\%};
+\end{tikzpicture}}
+\caption{Graphical view of grouped candidate resource pressure. Restoring input spy capture brings BRAM back near the baseline level, while LUT, URAM, and BRAM all remain below device limits.}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+\textbf{Stage} & \textbf{WNS} & \textbf{TNS} & \textbf{WHS} & \textbf{THS} \\
+\midrule
+Post-route & +0.294 ns & 0.000 ns & +0.010 ns & 0.000 ns \\
+\bottomrule
+\end{tabular}
+\caption{Post-route timing for the grouped candidate. Vivado reports all user timing constraints met.}
+\end{table}
+
+Interpretation:
+
+\begin{itemize}
+  \item the grouped rings and grouped Hermes input buffers remain in UltraRAM,
+  while restored input spy capture accounts for the BRAM increase relative to
+  the \code{79da1c9} diagnostic-disabled point;
+  \item the previous \code{clk\_pl\_0 -> clk125\_1} setup failure was a CDC
+  constraint issue and remains resolved at \candidate{};
+  \item the current blocker is not FPGA fit or route legality; it is Hermes
+  readout, backpressure, and real-trigger behavior.
+\end{itemize}
+
+Residual warnings to track:
+
+\begin{itemize}
+  \item optimized-away endpoint completion startpoint in
+  \code{timing\_endpoint\_cdc.tcl};
+  \item XXV Ethernet evaluation-license warning;
+  \item BRAM \code{NO\_CHANGE} collision advisories inside the UDP/Hermes
+  FIFOs;
+  \item post-route methodology TIMING-6/7/17 warnings.
+\end{itemize}
+
+\subsection{Initial DAPHNE-15 Smoke Result}
+
+The \candidate{} PL payload has been deployed on DAPHNE-15 using the grouped
+\code{.bin} and \code{.dtbo} artifacts, staged into the active legacy-named
+application slot:
+
+\begin{center}
+\small\nolinkurl{/lib/firmware/xilinx/daphne_selftrigger_ol_a389fcd/}
+\end{center}
+
+The slot name is therefore historical; the loaded payload is the grouped
+\candidate{} build.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.27\textwidth}
+                  >{\raggedright\arraybackslash}p{0.29\textwidth}
+                  >{\raggedright\arraybackslash}p{0.34\textwidth}@{}}
+\toprule
+\textbf{Check} & \textbf{Observed result} & \textbf{Interpretation} \\
+\midrule
+Board/app state &
+\code{fpga\_manager} operating; active slot reported by \code{xmutil}. &
+The overlay loads and remains active after reboot. \\
+\addlinespace
+Services &
+\code{firmware}, \code{clockchip}, \code{endpoint}, \code{hermes}, and
+\code{daphne} active. &
+The software stack starts against the grouped PL payload. \\
+\addlinespace
+Control protocol &
+ControlEnvelopeV2 client reaches \code{READ\_TEST\_REG}; \code{GENERAL\_INFO}
+and trigger-counter reads return. &
+The V2 control path is usable; old V1 clients are not protocol-compatible. \\
+\addlinespace
+AFE alignment &
+\code{ALIGN\_AFE} succeeds; all AFEs show the expected \code{0x00FF00FF}
+FCLK pattern with measured delay windows and bitslips. &
+The restored input spy path is good enough for frontend alignment diagnostics. \\
+\addlinespace
+Spy buffer &
+\code{DUMP\_SPYBUFFER} succeeds for all 40 channels with 64 samples/channel;
+\code{DUMP\_SPYBUFFER\_CHUNK} also succeeds for channels
+\code{0,8,16,24,32}. &
+Input spy capture is active and no longer the all-zero/null-window false
+positive seen at the previous build point. \\
+\bottomrule
+\end{tabular}
+\caption{First DAPHNE-15 smoke result for the grouped \candidate{} payload. This is board bring-up evidence, not final readout qualification.}
+\end{table}
+
+\code{READ\_CURRENT\_MONITOR} also responded, but returned
+\code{success=false} because the current monitor is not implemented in the
+firmware drivers. This does not by itself indicate a grouped PL failure. The
+next board evidence should be Hermes UDP packet capture, source-ID/frame-format
+checking, real self-trigger counter checks, and explicit receive-side
+backpressure stress.
+
+\subsection{daphne-server Contract Delta}
+
+The current software contract is the \code{daphneServer} ControlEnvelopeV2 /
+\code{MT2\_*} API plus the register dictionary in
+\code{daphne-server/srcs/FpgaRegDict.cpp}. The grouped gateware preserves the
+software-visible AXI windows used by that contract: endpoint control at
+\code{0x8400\_0000}, frontend alignment and frontend trigger at
+\code{0x8800\_0000}, input spy buffers at \code{0x9000\_0000}, general
+configuration and trigger masks at \code{0x9400\_0000}, Hermes sender access at
+\code{0x9800\_0000}, and self-trigger thresholds at \code{0xA001\_0000}.
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.28\textwidth}
+                  >{\raggedright\arraybackslash}p{0.34\textwidth}
+                  >{\raggedright\arraybackslash}p{0.28\textwidth}}
+\toprule
+\textbf{Contract area} & \textbf{Observed status at \candidate{}} & \textbf{Remaining gap} \\
+\midrule
+\endhead
+V2 slow control &
+\code{READ\_TEST\_REG}, \code{GENERAL\_INFO}, trigger-counter read, spy-buffer
+chunk read, and \code{ALIGN\_AFE} respond through the deployed server. &
+Older V1 clients are outside the deployed server contract and should not be
+used as the acceptance test. \\
+\addlinespace
+Frontend alignment &
+\code{ALIGN\_AFE} finds valid FCLK windows and post-alignment nonzero spy
+samples on representative channels. &
+The full \code{CONFIGURE\_FE} and AFE/DAC read-write surface was not
+exhaustively rerun as a regression suite in this evidence bundle. \\
+\addlinespace
+Input spy buffers &
+Restored and validated with nonzero all-channel dumps. &
+The server still has no explicit capability probe for optional spy/outbuffer
+windows; disabled optional blocks can otherwise look like valid but meaningless
+reads. \\
+\addlinespace
+Current monitor &
+\code{READ\_CURRENT\_MONITOR} returns a structured response with
+\code{success=false}. &
+Current-monitor support is not implemented in the firmware drivers; this is a
+known contract gap, not a routed-gateware failure. \\
+\addlinespace
+Hermes / UDP readout &
+\code{hermes} service starts and UDP port \code{50001} is present. &
+Packet headers, source IDs, frame/word counts, real trigger counters, and
+ready/backpressure behavior are not yet qualified against the grouped readout
+path. \\
+\bottomrule
+\end{longtable}
+
+\subsection{Formal Verification Status}
+
+The branch carries a checked-in formal runner with \code{30} SymbiYosys jobs
+under \code{formal/sby}. The named suites are \code{default},
+\code{leaf-fast}, \code{cover-fast}, \code{boundary-cover}, \code{composable},
+\code{composable-cover}, and \code{all-local}. On this checkout, the current
+\code{default} suite was rerun and passed: \code{4} proofs passed and
+\code{0} failed. That suite covers the frontend AXI-Lite wrapper, threshold
+AXI-Lite wrapper, frontend register slice, and control-plane boundary.
+
+The documented local inventory also records a passing \code{all-local} sweep
+for the wider seam-oriented set: frontend capture/config slices, analog
+control, timing endpoint and timing subsystem boundaries, spy-buffer and
+trigger-pipeline gates, Hermes boundary, and composable-top contracts and
+covers.
+
+The important limitation is scope. The formal work protects seams and
+software-visible contracts; it is not a proof of the full imported frontend,
+spy-memory, Hermes UDP core, or grouped packet stream under real hardware
+traffic. There is also not yet a checked-in proof for the compact peak
+descriptor algorithm or for the grouped serializer/Hermes ready path under
+adversarial backpressure. Those remain hardware-qualification and future-formal
+items.
+
+\subsection{What Can Be Attributed Without a Hierarchical Report}
+
+Some resource classes can be connected to architecture blocks from primitive
+names, but most LUT/FF ownership cannot be assigned safely without rerunning
+Vivado with hierarchical utilization enabled.
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.24\textwidth}
+                  >{\raggedright\arraybackslash}p{0.26\textwidth}
+                  >{\raggedright\arraybackslash}p{0.40\textwidth}}
+\toprule
+\textbf{Area} & \textbf{Exact evidence in baseline report} & \textbf{Interpretation} \\
+\midrule
+\endhead
+AFE capture / frontend IO &
+45 \code{IDELAYE3}, 45 \code{ISERDESE3}, 47 \code{DIFFINBUF}, 1
+\code{IDELAYCTRL}. &
+The AFE receive primitive footprint is visible globally. The surrounding
+alignment/control LUTs and FFs are not separated by the flat report. \\
+\addlinespace
+Hermes / 10 Gb physical link &
+1 \code{GTHE4\_CHANNEL}, 1 \code{GTHE4\_COMMON}, 5 \code{BUFG\_GT}. &
+The serial-link hard resources are visible. The Hermes packet/control logic is
+mixed into global LUT/FF totals unless a hierarchy report is generated. \\
+\addlinespace
+PS / block design shell &
+1 \code{PS8}. &
+The processing-system hard block is explicit. AXI interconnect and wrapper logic
+are included in global CLB totals. \\
+\addlinespace
+XCorr / trigger arithmetic &
+1,240 \code{DSP48E2} total. &
+This is the dominant DSP pressure and is expected to be mostly the xcorr trigger
+path, but the flat report cannot prove the exact split by instance. \\
+\addlinespace
+Spy buffers, output buffers, FIFOs, frame storage &
+94 \code{RAMB36E2}, 10 \code{RAMB18E2}, 40 \code{URAM288}. &
+The memory pressure is exact globally. The split between spy/outbuffer/readout
+storage requires hierarchy or per-cell reporting. \\
+\addlinespace
+Counters, register banks, control, muxing &
+104,898 FFs, 4,211 \code{CARRY8}, 74,331 logic LUTs. &
+These are global totals. Without hierarchy, assigning them to counters,
+descriptor logic, muxes, register banks, or packet builders would be speculation. \\
+\bottomrule
+\end{longtable}
+
+\clearpage
+\subsection{Missing Per-Module Command}
+
+To produce the exact table requested for spy buffers, counters, AFEs, peak
+descriptors, xcorr, Hermes, frame builders, and muxes, rerun the report from the
+archived routed checkpoint:
+
+\begin{verbatim}
+open_checkpoint /nfs/home/marroyav/fnal-sync/current/output-2c337b5/\
+daphne_selftrigger_bd_post_route.dcp
+report_utilization -hierarchical \
+  -file baseline_2c337b5_hier_util.rpt
+\end{verbatim}
+
+The resulting report should be copied next to the flat report and parsed into a
+module table. Until that is done, this document intentionally avoids inventing
+per-module LUT/FF/BRAM/DSP numbers.
+
+\section{Build Candidate and Constraints}
+
+The current branch candidate is \branch{} at \candidate{}.
+
+\begin{itemize}
+  \item \rtl{k26c\_board\_shell.vhd} instantiates
+  \rtl{k26c\_board\_grouped\_selftrigger\_plane.vhd}.
+  \item \code{boards/k26c/board.yml} names artifacts as
+  \code{daphne\_grouped\_selftrigger\_*}.
+  \item The existing full implementation command is the grouped candidate:
+\end{itemize}
+
+\begin{verbatim}
+./scripts/fusesoc/build_platform.sh --target impl
+\end{verbatim}
+
+The current successful native Linux invocation used the remote wrapper and
+produced:
+
+\begin{center}
+\code{daphne\_grouped\_selftrigger\_e5e2d70.bit}\\
+\code{daphne\_grouped\_selftrigger\_e5e2d70.xsa}\\
+\code{daphne\_grouped\_selftrigger\_ol\_e5e2d70.zip}
+\end{center}
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.95\textwidth}{!}{%
+\begin{tikzpicture}[node distance=9mm and 12mm]
+  \node[ps, minimum width=32mm] (fusesoc) {FuseSoC\\intent graph};
+  \node[pl, right=of fusesoc, minimum width=34mm] (ip) {Vivado IP\\packaging};
+  \node[pl, right=of ip, minimum width=34mm] (bd) {BD wrapper\\PS + PL IP};
+  \node[readout, right=of bd, minimum width=34mm] (impl) {full impl\\synth/place/route};
+  \node[readout, right=of impl, minimum width=33mm] (bundle) {bit/bin/xsa\\dtbo reports};
+
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (fusesoc.east) -- (ip.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (ip.east) -- (bd.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (bd.east) -- (impl.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (impl.east) -- (bundle.west);
+
+  \node[note, below=13mm of impl, text width=94mm] (note) {
+    For this study, the first decisive Vivado output was post-synthesis
+    utilization. The current \code{10 x 4} URAM compact point clears that gate
+    and closes post-route timing. Initial board smoke has passed; the next
+    decision comes from Hermes readout and backpressure stress.
+  };
+\end{tikzpicture}}
+\caption{Build flow for the grouped candidate. The build should be full implementation, not synth-only.}
+\end{figure}
+
+\section{What the New Architecture Is Trying to Learn}
+
+The grouped study is not merely a cleanup. It asks three concrete questions:
+
+\begin{enumerate}
+  \item Can we reduce replicated packet/control logic enough to fit more safely
+  in the K26 PL?
+  \item Can we reduce channel dead time by decoupling trigger acceptance from
+  immediate packet serialization?
+  \item Is \code{10 x 4} the right sharing point, or does Hermes/source
+  buffering make that too expensive?
+\end{enumerate}
+
+The architecture deliberately avoids two extremes:
+
+\begin{itemize}
+  \item \code{40} fully independent packet producers: best isolation, high
+  resource cost.
+  \item \code{5} AFE-wide producers: lower source count, but channels inside
+  one AFE group block each other too strongly.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[x=1cm,y=1cm]
+  \node[note, text width=104mm] at (5.0,4.05) {
+    Moving right shares more packet assembly. That usually reduces replicated
+    logic, but it increases the chance that one active channel delays another.
+  };
+
+  \node[readout, minimum width=31mm] (p40) at (0.8,2.35) {40 x 1\\maximum isolation\\highest replication};
+  \node[readout, minimum width=31mm] (p10) at (5.0,2.35) {10 x 4\\current candidate\\balanced grouping};
+  \node[readout, minimum width=31mm] (p5) at (9.2,2.35) {5 x 8\\low source count\\higher contention};
+
+  \draw[bus] (p40.east) -- (p10.west);
+  \draw[bus] (p10.east) -- (p5.west);
+
+  \node[note, text width=29mm] at (0.8,0.55) {Best channel isolation, but largest replication.};
+  \node[note, text width=33mm] at (5.0,0.55) {Middle point: share builders without grouping a whole AFE.};
+  \node[note, text width=29mm] at (9.2,0.55) {Lowest source count, highest intra-AFE contention risk.};
+\end{tikzpicture}}
+\caption{The grouping trade space. The branch currently tests the middle point.}
+\end{figure}
+
+\section{Open Items}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.28\textwidth}
+                  >{\raggedright\arraybackslash}p{0.36\textwidth}
+                  >{\raggedright\arraybackslash}p{0.26\textwidth}}
+\toprule
+\textbf{Item} & \textbf{Current status} & \textbf{When to address} \\
+\midrule
+\endhead
+K26 resource fit &
+Full implementation of \candidate{} fits, routes, packages, closes timing, and
+keeps input spy capture enabled. &
+Recheck only after RTL changes. \\
+\addlinespace
+Initial board load and control smoke &
+DAPHNE-15 loads the grouped payload, services start, V2 control reads respond,
+AFE alignment succeeds, and all-channel input spy dumps return nonzero samples. &
+Repeat after packaging or control-stack changes. \\
+\addlinespace
+Real Hermes backpressure &
+Ready-aware seam exists through the grouped serializers and Hermes input buffers. &
+Stress during Hermes UDP readout qualification. \\
+\addlinespace
+Grouped debug/outbuffer completeness &
+Input spy-buffer access works across all 40 channels; grouped output spy capture
+is still disabled in this resource candidate. &
+Enable only for a focused debug/resource study. \\
+\addlinespace
+AFE input delay min/max model &
+Board manifest carries fields, but they are disabled until measured values
+exist. &
+During board timing validation. \\
+\addlinespace
+Frontend composable replacement &
+Legacy frontend capture remains the live capture path. &
+Later, after timing and readout are stable. \\
+\addlinespace
+Methodology warnings &
+Timing closure is clean, but TIMING-6/7/17 and the endpoint CDC empty-startpoint
+warning remain classified cleanup items. &
+After readout stress confirms board behavior. \\
+\bottomrule
+\end{longtable}
+
+\section{Summary}
+
+The DAPHNE board can be understood as a sequence:
+
+\begin{center}
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[node distance=6mm and 8mm]
+  \node[tinyblock, draw=daphneBlue, fill=daphneBlue!8] (a) {AFE capture};
+  \node[tinyblock, draw=daphneGreen!80!black, fill=daphneGreen!10, right=of a] (b) {timing trusted};
+  \node[tinyblock, draw=daphneCyan!80!black, fill=daphneCyan!10, right=of b] (c) {alignment valid};
+  \node[tinyblock, draw=daphneRed!80!black, fill=daphneRed!8, right=of c] (d) {trigger + descriptors};
+  \node[tinyblock, draw=daphneRed!80!black, fill=daphneRed!8, right=of d] (e) {packet assembly};
+  \node[tinyblock, draw=daphnePurple!80!black, fill=daphnePurple!10, right=of e] (f) {Hermes export};
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (a.east) -- (b.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (b.east) -- (c.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (c.east) -- (d.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (d.east) -- (e.west);
+  \draw[dataflow,shorten >=2pt,shorten <=2pt] (e.east) -- (f.west);
+\end{tikzpicture}}
+\end{center}
+
+The new grouped architecture study changes the last two self-trigger stages:
+descriptor ownership and packet assembly. It keeps physical AFE capture and
+clocking philosophy stable. The deployed full Vivado build at \candidate{} now
+answers the resource and timing question cleanly, with input spy capture
+restored, and DAPHNE-15 has passed initial board/control/alignment/spy-buffer
+smoke. The next evidence needed is Hermes readout, real-trigger, and
+backpressure stress behavior.
+
+\end{document}
